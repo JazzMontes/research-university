@@ -138,7 +138,7 @@ end $$;
 create or replace function research.ep_projects(u research.users, act text, d jsonb, is_post boolean)
 returns jsonb language plpgsql
 set search_path = research, extensions, pg_temp as $$
-declare p research.projects; pid integer; uid integer; v_start date; v_end date; v_reason text;
+declare p research.projects; pid integer; uid integer; v_start date; v_end date; v_reason text; v_call text;
 begin
   if act = 'list' then return research.ok(jsonb_build_object('items', research.project_list(u))); end if;
   pid := research.req_id(d, 'project_id');
@@ -188,6 +188,11 @@ begin
       objectives = research.req_text(d, 'objectives', 65535),
       end_date = v_end, updated_at = now()
     where id = pid;
+    -- Convocatoria (vive en la propuesta de origen); solo cambia si el formulario la manda.
+    if d ? 'call_name' then
+      v_call := research.canonical_call(research.opt_text(d, 'call_name', 500));
+        update research.proposals set call_name = v_call where id = p.proposal_id;
+    end if;
     perform research.event_project(pid, u.id, 'project', pid, 'configured',
       jsonb_build_object('title', d -> 'title', 'end_date', v_end));
     return research.ok(jsonb_build_object('project_id', pid));
@@ -750,14 +755,23 @@ end $$;
 create or replace function research.ep_reports(u research.users, act text, d jsonb)
 returns jsonb language plpgsql
 set search_path = research, extensions, pg_temp as $$
-declare ids jsonb; reports jsonb := '[]'; e jsonb;
+declare ids jsonb; reports jsonb := '[]'; e jsonb; f jsonb := '{}'; st text := ''; total integer := 1;
 begin
   if u.role not in ('researcher', 'coordinator') then perform research.fail(403, 'Tu rol no genera reportes.'); end if;
   if act = 'general' then
     if u.role <> 'coordinator' then perform research.fail(403, 'Solo Coordinación genera reportes generales.'); end if;
-    select coalesce(jsonb_agg(id order by id), '[]') into ids from research.projects;
-    if jsonb_array_length(ids) > 200 then
-      select coalesce(jsonb_agg(id order by id desc), '[]') into ids from (select id from research.projects order by id desc limit 200) s;
+    -- Mismos filtros que la lista de proyectos: estado, año / mes de creación y convocatoria.
+    f := research.period_parse(d);
+    st := coalesce(d ->> 'status', '');
+    if st not in ('', 'open', 'active', 'changes', 'closing', 'finalized', 'cancelled') then perform research.fail(422, 'Estado no válido.'); end if;
+    select count(*), coalesce(jsonb_agg(id order by id) filter (where rn <= 200), '[]') into total, ids from (
+      select p.id, row_number() over (order by p.id desc) rn from research.projects p
+      left join research.proposals x on x.id = p.proposal_id
+      where research.in_period(p.created_at, f) and research.call_match(x.call_name, f)
+        and (st = '' or p.status = st or (st = 'open' and p.status in ('active', 'changes', 'closing')))) s;
+    if total = 0 then
+      perform research.fail(404, case when research.period_label(f) is null and st = '' then 'Todavía no hay proyectos para el reporte.'
+        else 'No hay proyectos con esos filtros' || coalesce(' (' || research.period_label(f) || ')', '') || '. Cambia los filtros e intenta de nuevo.' end);
     end if;
   elsif act = 'project' then
     ids := jsonb_build_array(research.req_id(d, 'project_id'));
@@ -767,7 +781,8 @@ begin
   for e in select value from jsonb_array_elements(ids) loop
     reports := reports || research.project_report(u, research.req_id(jsonb_build_object('id', e), 'id'));
   end loop;
-  return research.ok(jsonb_build_object('generated_at', now(), 'generated_by', u.name, 'projects', reports));
+  return research.ok(jsonb_build_object('generated_at', now(), 'generated_by', u.name, 'projects', reports,
+    'general', act = 'general', 'filters_label', research.period_label(f), 'total', total));
 end $$;
 
 -- ------------------------------------------------------------------

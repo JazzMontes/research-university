@@ -1,5 +1,37 @@
 # URPMP · Versión 3 (sin evaluador)
 
+## Versión 3.21 · Buscar por año, mes y convocatoria
+**Para actualizar:** corre `supabase/instalar_todo.sql` y reemplaza `src/` (la función **asistente** no cambia).
+- **Propuestas y Proyectos** tienen una barra nueva debajo del buscador: **Año · Mes · Convocatoria**.
+  - Propuestas se filtran por la fecha en que se **registraron**; Proyectos, por la fecha en que se **crearon** (cuando se aprobó la propuesta).
+  - Se combina con los botones de estado y con el buscador (p. ej. «Aprobadas» + 2026 + marzo + «Convocatoria interna 2026-1»).
+  - El contador dice el filtro: «3 resultados · marzo de 2026 · convocatoria «Interna 2026-1»».
+  - El filtro queda en la dirección (`?year=2026&month=3&call=…`): al volver con «Atrás» o compartir el enlace se abre igual.
+- **Convocatoria (opcional)** en la propuesta: se escribe al crearla o corregirla, y el investigador(a) responsable la puede
+  corregir en «Editar datos del proyecto». Se sugieren las que ya existen para no escribirla de dos formas.
+  Aparece en las tarjetas, en el detalle de la propuesta y en el Resumen del proyecto.
+- **Inicio:** cada barra de la gráfica «Últimos 6 meses» abre la lista de propuestas o proyectos de ese mes.
+- **Reporte (Coordinación):** si la lista de Proyectos está filtrada, el botón dice «Reporte de esta lista» y el PDF incluye
+  solo esos proyectos, con el filtro escrito en la portada. Cada proyecto del PDF muestra su fecha de creación y convocatoria.
+
+### Casos que se cuidaron
+| Situación | Qué pasa |
+|---|---|
+| Se elige mes sin año | El selector de Mes está bloqueado hasta elegir año. Si se quita el año, el mes se borra solo. El servidor responde «Elige primero el año para filtrar por mes.» |
+| Año o mes inválidos en la dirección (`?year=abc`, `?month=13`) | La app los ignora y muestra todo. Si llegan al servidor: «Año no válido…» / «Mes no válido…» (422). |
+| Año fuera de rango (antes de 2000 o después de 2100) | «Año no válido. Elige un año entre 2000 y 2100.» |
+| Ninguna propuesta o proyecto en ese periodo | «No hay propuestas registradas con este filtro (marzo de 2026).» con botón para quitar los filtros. |
+| Se estaba en la página 3 y el filtro deja menos resultados | Se regresa a la página 1 (y el servidor nunca devuelve una página vacía si hay datos). |
+| Registro a las 23:30 del último día del mes | Cuenta en ese mes: las fechas se cuentan con la hora de Ciudad de México, en el servidor y en la app. |
+| Convocatoria escrita distinto («Interna 2026-1», «  interna   2026-1 ») | Se guarda con la forma que ya existía y el filtro no distingue mayúsculas, acentos ni espacios de más. |
+| Convocatoria vacía o solo espacios | Se guarda como «Sin convocatoria»; el filtro tiene la opción «Sin convocatoria». |
+| Convocatoria de más de 120 caracteres | La caja no deja escribir más; el servidor responde «La convocatoria es demasiado larga (máximo 120 caracteres).» |
+| Versión anterior de la app guarda una propuesta (sin el campo) | La convocatoria que ya tenía no se borra. |
+| Cada rol ve solo lo suyo | Los años y convocatorias del selector salen solo de lo que esa persona puede ver. |
+| Reporte filtrado sin proyectos | El botón se desactiva; si se llama igual, el servidor responde «No hay proyectos con esos filtros (año 2024)…». |
+| Más de 200 proyectos en el reporte | Se incluyen los 200 más recientes y el PDF lo avisa. |
+| No cargan las sugerencias de convocatoria | El formulario se abre igual, sin sugerencias. |
+
 ## Versión 3.20 · Lenguaje incluyente
 **Para actualizar:** corre `supabase/instalar_todo.sql`, vuelve a publicar la función **asistente** y reemplaza `src/`.
 - Roles y textos con forma incluyente en toda la app, los avisos, los mensajes de error y el asistente:

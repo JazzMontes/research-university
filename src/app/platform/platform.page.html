@@ -243,14 +243,17 @@
                 @for (m of monthly; track m.label) {
                   <div class="month">
                     <div class="month-bars">
-                      <span class="mbar proposals" [style.height.%]="m.pHeight" [title]="m.proposals + ' propuestas'"></span>
-                      <span class="mbar projects" [style.height.%]="m.jHeight" [title]="m.projects + ' proyectos'"></span>
+                      <!-- Cada barra abre la lista filtrada por ese mes. -->
+                      <a class="mbar proposals" [style.height.%]="m.pHeight" [title]="m.proposals + ' propuestas · ver'" [attr.aria-label]="'Ver ' + m.proposals + ' propuestas de ' + m.label"
+                        [routerLink]="['/app/proposals']" [queryParams]="{ year: m.year, month: m.month }"></a>
+                      <a class="mbar projects" [style.height.%]="m.jHeight" [title]="m.projects + ' proyectos · ver'" [attr.aria-label]="'Ver ' + m.projects + ' proyectos de ' + m.label"
+                        [routerLink]="['/app/projects']" [queryParams]="{ year: m.year, month: m.month }"></a>
                     </div>
                     <small>{{ m.label }}</small>
                   </div>
                 }
               </div>
-              <ul class="legend inline"><li><span class="dot" style="background:#7fb5a6"></span>Propuestas</li><li><span class="dot" style="background:#164b47"></span>Proyectos creados</li></ul>
+              <ul class="legend inline"><li><span class="dot" style="background:#7fb5a6"></span>Propuestas</li><li><span class="dot" style="background:#164b47"></span>Proyectos creados</li><li class="muted">Toca una barra para ver la lista de ese mes</li></ul>
             </div>
           </section>
 
@@ -299,15 +302,35 @@
           <div class="chips">@for (f of proposalFilterList; track f.value) { <button type="button" [class.active]="filter === f.value" (click)="setProposalFilter(f.value)">{{ f.label }}</button> }</div>
           <form class="filters" (ngSubmit)="searchProposals()">
             <span class="search-icon"><app-icon name="search"></app-icon></span><input name="search" type="search" aria-label="Buscar por título" [(ngModel)]="search" (ngModelChange)="liveSearchProposals()" placeholder="Buscar por título…">
-            <span>{{ proposalTotal }} resultados</span>
+            <span>{{ proposalTotal }} resultados@if (hasPeriod) { · {{ periodLabel }} }</span>
           </form>
+          <div class="period-bar" role="group" aria-label="Filtrar por fecha de registro y convocatoria">
+            <span class="period-title"><app-icon name="calendar"></app-icon>{{ section === 'projects' ? 'Creado en' : 'Registrada en' }}</span>
+            <label><span>Año</span>
+              <select [(ngModel)]="periodYear" (ngModelChange)="setPeriod()" aria-label="Año">
+                <option value="">Todos</option>@for (y of yearOptions; track y) { <option [value]="'' + y">{{ y }}</option> }
+              </select></label>
+            <label [class.off]="!periodYear"><span>Mes</span>
+              <select [(ngModel)]="periodMonth" (ngModelChange)="setPeriod()" [disabled]="!periodYear" aria-label="Mes" [title]="periodYear ? '' : 'Elige primero un año'">
+                <option value="">{{ periodYear ? 'Todos' : 'Elige un año' }}</option>@for (m of months; track m; let i = $index) { <option [value]="'' + (i + 1)">{{ m }}</option> }
+              </select></label>
+            <label><span>Convocatoria</span>
+              <select [(ngModel)]="periodCall" (ngModelChange)="setPeriod()" aria-label="Convocatoria">
+                <option value="">Todas</option><option value="__none__">Sin convocatoria</option>
+                @for (c of callOptions; track c) { <option [value]="c">{{ c }}</option> }
+              </select></label>
+            @if (hasPeriod) { <button type="button" class="text-button" (click)="clearPeriod()"><app-icon name="x"></app-icon>Quitar estos filtros</button> }
+          </div>
           <div class="record-cards scroll-box">
             @for (p of proposals; track p.id) {
               <a class="record-card status-card" [class]="'record-card status-card st-' + p.status" [routerLink]="['/app/proposals', p.id]">
-                <div><h2>{{ p.title }}</h2><p>{{ p.author_name }} · Responsable: {{ p.researcher_name }}</p><small>Registrada el {{ date(p.created_at) }}</small></div>
+                <div><h2>{{ p.title }}</h2><p>{{ p.author_name }} · Responsable: {{ p.researcher_name }}</p><small>Registrada el {{ date(p.created_at) }}@if (p.call_name) { · {{ p.call_name }} }</small></div>
                 <span class="badge" [class]="'badge tone-' + status('proposal', p.status).tone">{{ status('proposal', p.status).label }}</span>
               </a>
-            } @empty { <div class="empty">No hay propuestas con este filtro.</div> }
+            } @empty {
+              <div class="empty">@if (hasPeriod) { No hay propuestas registradas con este filtro ({{ periodLabel }}).
+                <button type="button" class="text-button" (click)="clearPeriod()">Quitar filtros de fecha y convocatoria</button> } @else { No hay propuestas con este filtro. }</div>
+            }
           </div>
           @if (proposalTotal > 20) {
             <div class="actions"><button class="secondary" type="button" [disabled]="page <= 1" (click)="goPage(page - 1)">Anterior</button>
@@ -339,6 +362,7 @@
               <div><dt>Autor(a)</dt><dd>{{ proposal['author_name'] }} ({{ roleName(proposal['author_role']) }})</dd></div>
               <div><dt>Investigador(a) responsable</dt><dd>{{ proposal['researcher_name'] }}</dd></div>
               <div><dt>Registrada</dt><dd>{{ date(proposal['created_at']) }}</dd></div>
+              <div><dt>Convocatoria</dt><dd>{{ proposal['call_name'] || 'Sin convocatoria' }}</dd></div>
               <div><dt>Última actualización</dt><dd>{{ date(proposal['updated_at']) }}</dd></div>
             </dl>
             <h3>Descripción</h3><p class="prose">{{ proposal['description'] }}</p>
@@ -398,9 +422,27 @@
         <!-- ========================= PROYECTOS ========================= -->
         } @else if (section === 'projects' && !recordId) {
           <div class="heading"><div><h1>Proyectos</h1><p>Se crean solos cuando Coordinación aprueba una propuesta.</p></div>
-            @if (role === 'coordinator') { <button type="button" class="secondary" (click)="downloadReport(true)"><app-icon name="printer"></app-icon>Reporte general</button> }</div>
+            @if (role === 'coordinator') { <button type="button" class="secondary" (click)="downloadReport(true)" [disabled]="!visibleProjects.length"
+              [title]="filter || hasPeriod ? 'Incluye solo los proyectos de esta lista filtrada' : 'Incluye todos los proyectos'"><app-icon name="printer"></app-icon>{{ filter || hasPeriod ? 'Reporte de esta lista' : 'Reporte general' }}</button> }</div>
           <div class="chips">@for (f of projectFilters; track f.value) { <button type="button" [class.active]="filter === f.value" (click)="filter = f.value">{{ f.label }}</button> }</div>
-          <div class="filters"><span class="search-icon"><app-icon name="search"></app-icon></span><input type="search" aria-label="Buscar proyecto" [(ngModel)]="search" placeholder="Buscar por título o responsable"><span>{{ visibleProjects.length }} resultados</span></div>
+          <div class="filters"><span class="search-icon"><app-icon name="search"></app-icon></span><input type="search" aria-label="Buscar proyecto" [(ngModel)]="search" placeholder="Buscar por título, responsable o convocatoria"><span>{{ visibleProjects.length }} resultados@if (hasPeriod) { · {{ periodLabel }} }</span></div>
+          <div class="period-bar" role="group" aria-label="Filtrar por fecha de registro y convocatoria">
+            <span class="period-title"><app-icon name="calendar"></app-icon>{{ section === 'projects' ? 'Creado en' : 'Registrada en' }}</span>
+            <label><span>Año</span>
+              <select [(ngModel)]="periodYear" (ngModelChange)="setPeriod()" aria-label="Año">
+                <option value="">Todos</option>@for (y of yearOptions; track y) { <option [value]="'' + y">{{ y }}</option> }
+              </select></label>
+            <label [class.off]="!periodYear"><span>Mes</span>
+              <select [(ngModel)]="periodMonth" (ngModelChange)="setPeriod()" [disabled]="!periodYear" aria-label="Mes" [title]="periodYear ? '' : 'Elige primero un año'">
+                <option value="">{{ periodYear ? 'Todos' : 'Elige un año' }}</option>@for (m of months; track m; let i = $index) { <option [value]="'' + (i + 1)">{{ m }}</option> }
+              </select></label>
+            <label><span>Convocatoria</span>
+              <select [(ngModel)]="periodCall" (ngModelChange)="setPeriod()" aria-label="Convocatoria">
+                <option value="">Todas</option><option value="__none__">Sin convocatoria</option>
+                @for (c of callOptions; track c) { <option [value]="c">{{ c }}</option> }
+              </select></label>
+            @if (hasPeriod) { <button type="button" class="text-button" (click)="clearPeriod()"><app-icon name="x"></app-icon>Quitar estos filtros</button> }
+          </div>
           <div class="record-cards scroll-box">
             @for (p of visibleProjects; track p.id) {
               <a class="record-card colored" [style.--pc]="p.color" [routerLink]="['/app/projects', p.id]">
@@ -408,10 +450,14 @@
                   <div class="progress-line"><progress max="100" [value]="percent(p)"></progress><span>{{ percent(p) }} %</span></div>
                   <small>{{ p.completed_activities }} de {{ p.total_activities }} actividades
                     @if (+p.overdue_activities) { · <span class="late">{{ p.overdue_activities }} retrasada(s)</span> }
-                    @if (p.next_milestone) { · Próximo hito: {{ p.next_milestone.description }} ({{ p.next_milestone.target_date ? date(p.next_milestone.target_date) : 'sin fecha' }}) }</small></div>
+                    @if (p.next_milestone) { · Próximo hito: {{ p.next_milestone.description }} ({{ p.next_milestone.target_date ? date(p.next_milestone.target_date) : 'sin fecha' }}) }</small>
+                  <small class="muted-line">Creado el {{ date(p.created_at) }}@if (p.call_name) { · {{ p.call_name }} }</small></div>
                 <span class="badge" [class]="'badge tone-' + status('project', p.status).tone">{{ status('project', p.status).label }}</span>
               </a>
-            } @empty { <div class="empty">No hay proyectos con este filtro.</div> }
+            } @empty {
+              <div class="empty">@if (hasPeriod) { No hay proyectos creados con este filtro ({{ periodLabel }}).
+                <button type="button" class="text-button" (click)="clearPeriod()">Quitar filtros de fecha y convocatoria</button> } @else { No hay proyectos con este filtro. }</div>
+            }
           </div>
 
         } @else if (section === 'projects' && project) {
@@ -466,6 +512,7 @@
             <section class="panel">
               <dl class="details">
                 <div><dt>Inicio</dt><dd>{{ date(project['start_date']) }}<small class="dd-note">Aprobación de la propuesta</small></dd></div>
+                <div><dt>Convocatoria</dt><dd>{{ project['call_name'] || 'Sin convocatoria' }}</dd></div>
                 @if (project['finished_on']) {
                   <div><dt>Término</dt><dd>{{ date(project['finished_on']) }}<small class="dd-note">{{ project['status'] === 'cancelled' ? 'Cancelado' : 'Completado' }}@if (project['end_date']) { · estimado {{ date(project['end_date']) }} }</small></dd></div>
                 } @else {
@@ -1141,7 +1188,8 @@
                 }
               } @else {
                 <input [id]="'f_' + field.key" [name]="field.key" [type]="field.type" [attr.min]="field.min || null" [(ngModel)]="dialog.values[field.key]" [disabled]="isDisabled(field)" [placeholder]="field.placeholder || ''"
-                  [attr.autocapitalize]="field.key === 'username' ? 'none' : null">
+                  [attr.autocapitalize]="field.key === 'username' ? 'none' : null" [attr.list]="field.suggestions?.length ? 'dl_' + field.key : null" [attr.maxlength]="field.key === 'call_name' ? 120 : null">
+                @if (field.suggestions?.length) { <datalist [id]="'dl_' + field.key">@for (o of field.suggestions; track o) { <option [value]="o"></option> }</datalist> }
               }
             }
             @if (field.hint && field.type !== 'password') { <small class="hint">{{ field.hint }}</small> }

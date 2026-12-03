@@ -253,6 +253,13 @@ begin
       select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name || case when role = 'coordinator' then ' (Coordinación)' else '' end)
                                 order by name), '[]')
       from research.users where status = 'active' and role in ('researcher', 'coordinator') and deleted_at is null)));
+  elsif act = 'calls' then
+    -- Convocatorias ya usadas (para sugerirlas al escribir y evitar variantes con errores de dedo).
+    return research.ok(jsonb_build_object('items', (
+      select coalesce(jsonb_agg(c order by lower(c)), '[]') from (
+        select distinct on (lower(research.clean_call(call_name))) research.clean_call(call_name) c
+        from research.proposals where research.clean_call(call_name) is not null
+        order by lower(research.clean_call(call_name))) s)));
   elsif act = 'participants' then
     p := research.project_access(u, research.req_id(d, 'project_id'));
     if coalesce(d ->> 'all', '') = '1' then
@@ -363,23 +370,38 @@ set search_path = research, extensions, pg_temp as $$
 declare
   p research.proposals; pj research.projects; pid integer; researcher integer; v_status text; before_s text; after_s text;
   obs text; decision text; new_project integer; v_limit integer; v_page integer; v_total integer;
-  v_search text; v_filter text; log_action text;
+  v_search text; v_filter text; log_action text; v_period jsonb; v_call text;
 begin
   if act = 'list' then
     v_filter := coalesce(d ->> 'status', '');
     v_search := coalesce(btrim(d ->> 'search'), '');
+    v_period := research.period_parse(d);
     v_limit := greatest(1, least(100, coalesce(nullif(d ->> 'limit', '')::integer, 20)));
     v_page := greatest(1, least(100000, coalesce(nullif(d ->> 'page', '')::integer, 1)));
     select count(*) into v_total from research.proposals x
       where research.proposal_visible(u, x)
         and (v_filter = '' or x.status = v_filter or (v_filter = 'in_review' and x.status in ('pending_researcher_review', 'pending_coordinator')))
-        and (v_search = '' or extensions.unaccent(lower(x.title)) like '%' || extensions.unaccent(lower(v_search)) || '%');
-    return research.ok(jsonb_build_object('page', v_page, 'limit', v_limit, 'total', v_total, 'items', (
+        and (v_search = '' or extensions.unaccent(lower(x.title)) like '%' || extensions.unaccent(lower(v_search)) || '%')
+        and research.in_period(x.created_at, v_period) and research.call_match(x.call_name, v_period);
+    -- Si la página pedida ya no existe (p. ej. después de filtrar), se regresa la última que sí tiene datos.
+    v_page := least(v_page, greatest(1, ceil(v_total::numeric / v_limit)::integer));
+    return research.ok(jsonb_build_object('page', v_page, 'limit', v_limit, 'total', v_total,
+      'period', v_period || jsonb_build_object('label', research.period_label(v_period)),
+      -- Años y convocatorias que existen en las propuestas que esta persona puede ver (para los selectores).
+      'years', (select coalesce(jsonb_agg(y order by y desc), '[]') from (
+          select distinct extract(year from x.created_at at time zone 'America/Mexico_City')::integer y
+          from research.proposals x where research.proposal_visible(u, x)) s),
+      'calls', (select coalesce(jsonb_agg(c order by lower(c)), '[]') from (
+          select distinct on (lower(research.clean_call(x.call_name))) research.clean_call(x.call_name) c
+          from research.proposals x where research.proposal_visible(u, x) and research.clean_call(x.call_name) is not null
+          order by lower(research.clean_call(x.call_name))) s),
+      'items', (
       select coalesce(jsonb_agg(research.proposal_json(y) order by y.id desc), '[]') from (
         select x.* from research.proposals x
         where research.proposal_visible(u, x)
           and (v_filter = '' or x.status = v_filter or (v_filter = 'in_review' and x.status in ('pending_researcher_review', 'pending_coordinator')))
           and (v_search = '' or extensions.unaccent(lower(x.title)) like '%' || extensions.unaccent(lower(v_search)) || '%')
+          and research.in_period(x.created_at, v_period) and research.call_match(x.call_name, v_period)
         order by x.id desc limit v_limit offset (v_page - 1) * v_limit) y)));
   end if;
 
@@ -388,10 +410,12 @@ begin
     perform research.active_role(researcher, 'researcher');
     -- Estudiante → su investigador(a); investigador(a) → Coordinación; Coordinación → proyecto directo (con justificación).
     v_status := case u.role when 'student' then 'pending_researcher_review' when 'researcher' then 'pending_coordinator' else 'approved' end;
-    insert into research.proposals (title, description, objectives, author_id, responsible_researcher_id, status, justification)
+    v_call := research.canonical_call(research.opt_text(d, 'call_name', 500));
+    insert into research.proposals (title, description, objectives, author_id, responsible_researcher_id, status, justification, call_name)
       values (research.req_text(d, 'title', 250), research.req_text(d, 'description', 65535),
               research.req_text(d, 'objectives', 65535), u.id, researcher, v_status,
-              case when u.role = 'coordinator' then research.req_text(d, 'justification', 65535) else nullif(research.opt_text(d, 'justification', 65535), '') end)
+              case when u.role = 'coordinator' then research.req_text(d, 'justification', 65535) else nullif(research.opt_text(d, 'justification', 65535), '') end,
+              v_call)
       returning * into p;
     pid := p.id;
     perform research.proposal_file_save(pid, u.id, d);
@@ -450,9 +474,11 @@ begin
     if before_s not in ('changes_requested', 'pending_researcher_review', 'pending_coordinator') then
       perform research.fail(409, 'La propuesta ya fue revisada; ya no se puede editar.');
     end if;
+    -- La convocatoria solo cambia si el formulario la manda (las versiones anteriores de la app no la mandan).
+    v_call := case when d ? 'call_name' then research.canonical_call(research.opt_text(d, 'call_name', 500)) else p.call_name end;
     update research.proposals set title = research.req_text(d, 'title', 250),
       description = research.req_text(d, 'description', 65535), objectives = research.req_text(d, 'objectives', 65535),
-      updated_at = now() where id = pid;
+      call_name = v_call, updated_at = now() where id = pid;
     perform research.proposal_file_save(pid, u.id, d);
     -- Si todavía nadie la revisa, se edita sin cambiar de estado.
     after_s := case when before_s = 'changes_requested'

@@ -262,9 +262,11 @@ export function createReportPdf(data: Row, t: ReportLabels): { bytes: Uint8Array
   const projects: Row[] = data.projects || [];
   const pdf = new PdfWriter('Research University · Reporte de seguimiento');
 
-  if (projects.length > 1) {
-    // Portada del reporte general con la tabla de todos los proyectos.
-    pdf.banner('Reporte general de proyectos', generated);
+  if (projects.length > 1 || data.general) {
+    // Portada del reporte general con la tabla de todos los proyectos (o solo los del filtro elegido).
+    pdf.banner(data.filters_label ? 'Reporte de proyectos filtrado' : 'Reporte general de proyectos', generated);
+    if (data.filters_label) pdf.paragraph(`Filtro aplicado: ${data.filters_label}.`, 10, INK, 'F2');
+    if (Number(data.total) > projects.length) pdf.paragraph(`Se incluyen los ${projects.length} proyectos más recientes de ${data.total}.`, 9, MUTED);
     const open = projects.filter(p => ['active', 'changes', 'closing'].includes(p.status)).length;
     const done = projects.filter(p => p.status === 'finalized').length;
     const avg = Math.round(projects.reduce((s, p) => s + Number(p.progress || 0), 0) / projects.length);
@@ -283,7 +285,7 @@ export function createReportPdf(data: Row, t: ReportLabels): { bytes: Uint8Array
   }
 
   projects.forEach((p, index) => {
-    if (projects.length > 1 || index > 0) pdf.addPage();
+    if (projects.length > 1 || data.general || index > 0) pdf.addPage();
     const st = t.projectStatus(p.status);
     pdf.banner(p.title, generated);
     let x = pdf.margin;
@@ -291,6 +293,8 @@ export function createReportPdf(data: Row, t: ReportLabels): { bytes: Uint8Array
     pdf.text(x, pdf.y, `Responsable: ${p.researcher_name || '—'}`, 10, 'F1', INK);
     pdf.y -= 16;
     pdf.text(pdf.margin, pdf.y, `Inicio: ${t.date(p.start_date)}     ${p.finished_on ? 'Término: ' + t.date(p.finished_on) : 'Término estimado: ' + (p.end_date ? t.date(p.end_date) : 'sin definir')}`, 9, 'F1', MUTED);
+    pdf.y -= 14;
+    pdf.text(pdf.margin, pdf.y, `Creado: ${t.date(p.created_at)}     Convocatoria: ${p.call_name || 'sin convocatoria'}`, 9, 'F1', MUTED);
     pdf.y -= 20;
     if (p.status_note) pdf.paragraph(`Nota: ${p.status_note}`, 9, MUTED, 'F3');
 
@@ -352,7 +356,7 @@ export function createReportPdf(data: Row, t: ReportLabels): { bytes: Uint8Array
   });
 
   const bytes = pdf.build();
-  const slug = projects.length === 1
+  const slug = projects.length === 1 && !data.general
     ? 'reporte-' + String(projects[0].title).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 60)
     : 'reporte-general';
   return { bytes, name: `${slug || 'reporte'}.pdf` };

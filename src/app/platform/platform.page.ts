@@ -49,6 +49,8 @@ export interface DialogField {
   multiple?: boolean;
   /** Archivos: campo de título que se llena solo con el nombre del primer archivo. */
   titleKey?: string;
+  /** Texto: valores ya usados que se sugieren al escribir (p. ej. convocatorias). */
+  suggestions?: string[];
 }
 /** Archivo elegido en un formulario, con el título que se le dará. */
 export interface PickedFile { file: File; title: string; }
@@ -111,6 +113,13 @@ export class PlatformPage implements OnInit {
   page = 1;
   search = '';
   filter = '';
+  // Filtro por periodo y convocatoria (Propuestas y Proyectos). Vacío = sin filtro.
+  periodYear = '';
+  periodMonth = '';
+  periodCall = '';
+  proposalYears: number[] = [];
+  proposalCalls: string[] = [];
+  readonly months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   proposal?: Row;
   proposalHistory: Row[] = [];
 
@@ -262,6 +271,12 @@ export class PlatformPage implements OnInit {
   private readQuery(): void {
     const query = this.route.snapshot.queryParamMap;
     this.filter = query.get('status') || '';
+    // ?year=2026&month=3&call=… (los valores raros de la dirección se ignoran en lugar de romper la lista).
+    const year = query.get('year') || '';
+    const month = Number(query.get('month') || '');
+    this.periodYear = /^\d{4}$/.test(year) && +year >= 2000 && +year <= 2100 ? year : '';
+    this.periodMonth = this.periodYear && Number.isInteger(month) && month >= 1 && month <= 12 ? String(month) : '';
+    this.periodCall = (query.get('call') || '').trim().slice(0, 120);
     const tab = query.get('tab') || '';
     this.tab = this.tabs.includes(tab) ? tab : 'Resumen';
   }
@@ -307,8 +322,13 @@ export class PlatformPage implements OnInit {
             if (fresh()) { this.proposal = detail['proposal']; this.proposalHistory = history['items']; }
           } else {
             const result = await this.api.request<Row>('proposals/list.php', {
-              page: this.page, limit: 20, search: this.search.trim(), status: this.filter });
-            if (fresh()) { this.proposals = result['items']; this.proposalTotal = result['total']; }
+              page: this.page, limit: 20, search: this.search.trim(), status: this.filter, ...this.periodParams() });
+            if (fresh()) {
+              this.proposals = result['items']; this.proposalTotal = result['total'];
+              // Si la página ya no existía (p. ej. al cambiar filtros), el servidor regresa la última con datos.
+              this.page = Number(result['page']) || 1;
+              this.proposalYears = result['years'] || []; this.proposalCalls = result['calls'] || [];
+            }
           }
           break;
         case 'projects':
@@ -500,22 +520,103 @@ export class PlatformPage implements OnInit {
     });
   }
   chartTotal(kind: 'project' | 'proposal' | 'activity'): number { return this.donut(kind).reduce((s, x) => s + x.value, 0); }
-  get monthly(): { label: string; proposals: number; projects: number; pHeight: number; jHeight: number }[] {
+  get monthly(): { label: string; year: string; month: string; proposals: number; projects: number; pHeight: number; jHeight: number }[] {
     const rows: Row[] = this.dash['charts']?.['monthly'] || [];
     const max = Math.max(1, ...rows.map(r => Math.max(Number(r['proposals']), Number(r['projects']))));
     return rows.map(r => {
       const [y, m] = String(r['month']).split('-').map(Number);
-      return { label: new Date(y, m - 1, 1).toLocaleDateString('es-MX', { month: 'short' }), proposals: Number(r['proposals']), projects: Number(r['projects']),
+      return { label: new Date(y, m - 1, 1).toLocaleDateString('es-MX', { month: 'short' }), year: String(y), month: String(m), proposals: Number(r['proposals']), projects: Number(r['projects']),
         pHeight: Math.round(Number(r['proposals']) * 100 / max), jHeight: Math.round(Number(r['projects']) * 100 / max) };
     });
   }
   goPage(page: number): void { this.page = page; void this.load(); }
 
+  // ---------- periodo (año / mes) y convocatoria ----------
+  /** Parámetros del periodo para el servidor; solo se mandan los que tienen valor. */
+  private periodParams(): Row {
+    const params: Row = {};
+    if (this.periodYear) params['year'] = this.periodYear;
+    if (this.periodYear && this.periodMonth) params['month'] = this.periodMonth;
+    if (this.periodCall) params['call'] = this.periodCall;
+    return params;
+  }
+  get hasPeriod(): boolean { return !!(this.periodYear || this.periodCall); }
+  /** «marzo de 2026 · convocatoria «Interna 2026-1»» para los mensajes. */
+  get periodLabel(): string {
+    const parts: string[] = [];
+    if (this.periodYear && this.periodMonth) parts.push(`${this.months[+this.periodMonth - 1].toLocaleLowerCase()} de ${this.periodYear}`);
+    else if (this.periodYear) parts.push(`${this.periodYear}`);
+    if (this.periodCall === '__none__') parts.push('sin convocatoria');
+    else if (this.periodCall) parts.push(`convocatoria «${this.periodCall}»`);
+    return parts.join(' · ');
+  }
+  /** Cambió año, mes o convocatoria: se guarda en la dirección (para volver con «Atrás» o compartir el enlace) y se recarga. */
+  setPeriod(): void {
+    if (!this.periodYear) this.periodMonth = '';   // sin año no hay mes
+    this.page = 1;
+    const queryParams: Row = { status: this.filter || null, year: this.periodYear || null,
+      month: this.periodYear && this.periodMonth ? this.periodMonth : null, call: this.periodCall || null };
+    void this.router.navigate([], { relativeTo: this.route, queryParams, replaceUrl: true });
+    if (this.section === 'proposals') void this.load(true);
+  }
+  clearPeriod(): void { this.periodYear = ''; this.periodMonth = ''; this.periodCall = ''; this.setPeriod(); }
+  /** Años para el selector: los que tienen registros y, si vino otro en la dirección, también ese. */
+  private yearList(years: number[]): number[] {
+    const all = new Set(years.map(Number).filter(Boolean));
+    if (this.periodYear) all.add(+this.periodYear);
+    return [...all].sort((a, b) => b - a);
+  }
+  private callList(calls: string[]): string[] {
+    const all = [...calls];
+    if (this.periodCall && this.periodCall !== '__none__' && !all.some(c => this.sameCall(c, this.periodCall))) all.push(this.periodCall);
+    return all.sort((a, b) => a.localeCompare(b, 'es'));
+  }
+  private sameCall(a: unknown, b: string): boolean {
+    const norm = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+    return norm(a) === norm(b);
+  }
+  /** Año y mes en hora local de la fecha guardada (2026-03-31T23:30-06:00 cuenta en marzo). */
+  private yearMonth(value: unknown): { y: number; m: number } | null {
+    const d = new Date(String(value ?? ''));
+    if (isNaN(d.getTime())) return null;
+    // Igual que el servidor: se cuenta con la hora de Ciudad de México, esté donde esté el navegador.
+    const [y, m] = d.toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit' }).split('-').map(Number);
+    return { y, m };
+  }
+  private inPeriod(row: Row): boolean {
+    if (this.periodYear) {
+      const ym = this.yearMonth(row['created_at']);
+      if (!ym || ym.y !== +this.periodYear) return false;
+      if (this.periodMonth && ym.m !== +this.periodMonth) return false;
+    }
+    if (this.periodCall === '__none__') return !String(row['call_name'] ?? '').trim();
+    if (this.periodCall) return this.sameCall(row['call_name'], this.periodCall);
+    return true;
+  }
+  get yearOptions(): number[] {
+    return this.yearList(this.section === 'projects'
+      ? this.projects.map(p => this.yearMonth(p['created_at'])?.y ?? 0) : this.proposalYears);
+  }
+  get callOptions(): string[] {
+    if (this.section !== 'projects') return this.callList(this.proposalCalls);
+    const seen: string[] = [];
+    for (const p of this.projects) {
+      const c = String(p['call_name'] ?? '').trim();
+      if (c && !seen.some(x => this.sameCall(x, c))) seen.push(c);
+    }
+    return this.callList(seen);
+  }
+  /** Convocatorias ya usadas para sugerir al escribir. Si falla, el formulario se abre igual sin sugerencias. */
+  private async callSuggestions(): Promise<string[]> {
+    try { return (await this.api.request<Row>('catalogs/calls.php', {}))['items'] || []; } catch { return []; }
+  }
+
   get visibleProjects(): Row[] {
     const term = this.search.trim().toLocaleLowerCase();
     return this.projects.filter(p =>
       (!this.filter || p['status'] === this.filter || (this.filter === 'open' && ['active', 'changes', 'closing'].includes(p['status']))) &&
-      (!term || `${p['title']} ${p['researcher_name']}`.toLocaleLowerCase().includes(term)));
+      (!term || `${p['title']} ${p['researcher_name']} ${p['call_name'] || ''}`.toLocaleLowerCase().includes(term)) &&
+      this.inPeriod(p));
   }
   get visibleUsers(): Row[] {
     const term = this.search.trim().toLocaleLowerCase();
@@ -974,6 +1075,8 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
+        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
+          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'Si la propuesta participa en una convocatoria, elígela de la lista o escríbela. Sirve para filtrar después.' },
       ];
       if (this.role === 'student') {
         fields.push({ key: 'responsible_researcher_id', label: 'Investigador(a) responsable', type: 'select', required: true,
@@ -1155,6 +1258,8 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
+        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
+          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'Déjala vacía si no participa en ninguna convocatoria.' },
       ];
       const editing = p['status'] !== 'changes_requested';
       if (this.role === 'student') {
@@ -1168,7 +1273,7 @@ export class PlatformPage implements OnInit {
         title: editing ? 'Editar propuesta' : 'Corregir y reenviar', confirmLabel: editing ? 'Guardar cambios' : 'Guardar y reenviar', fields,
         intro: editing ? 'Todavía nadie la revisa, así que puedes corregirla. Quien la revise verá la versión nueva.'
           : p['returns_to'] === 'pending_coordinator' ? 'Al guardar, regresa a Coordinación.' : 'Al guardar, regresa al investigador(a) responsable.',
-        values: { title: p['title'], description: p['description'], objectives: p['objectives'],
+        values: { title: p['title'], description: p['description'], objectives: p['objectives'], call_name: p['call_name'] || '',
           responsible_researcher_id: String(p['responsible_researcher_id']) },
         submit: async (values, file) => {
           const body: Row = { proposal_id: p['id'], ...values, ...(await this.fileBody(file)) };
@@ -1220,15 +1325,17 @@ export class PlatformPage implements OnInit {
   // =====================================================================
   editProject(): void {
     const p = this.project!;
-    this.openDialog({
+    void this.withOptions(async () => this.openDialog({
       title: 'Editar datos del proyecto', confirmLabel: 'Guardar', values: {
         title: p['title'], description: p['description'] || '', objectives: p['objectives'] || '',
-        end_date: p['end_date'] || '' },
+        call_name: p['call_name'] || '', end_date: p['end_date'] || '' },
       intro: `El proyecto inició el ${this.date(p['start_date'])}, día en que se aprobó la propuesta. El término real se marca solo cuando el proyecto se completa.`,
       fields: [
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
+        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
+          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'La misma de la propuesta; se puede corregir aquí.' },
         { key: 'end_date', label: 'Término estimado (opcional)', type: 'date', min: String(p['start_date'] || '').slice(0, 10) || undefined,
           hint: 'Una fecha aproximada para planear; se puede cambiar después.' },
       ],
@@ -1236,7 +1343,7 @@ export class PlatformPage implements OnInit {
         await this.post('projects/update.php', { project_id: p['id'], ...values });
         return 'Proyecto actualizado.';
       },
-    });
+    }));
   }
 
   requestClosure(): void {
@@ -1337,7 +1444,9 @@ export class PlatformPage implements OnInit {
 
   async downloadReport(general = false): Promise<void> {
     try {
-      const data = general ? await this.post('reports/general.php', {}) : await this.post('reports/project.php', { project_id: this.project!['id'] });
+      // El reporte general respeta los filtros de la lista (estado, año, mes y convocatoria).
+      const data = general ? await this.post('reports/general.php', { status: this.filter, ...this.periodParams() })
+        : await this.post('reports/project.php', { project_id: this.project!['id'] });
       downloadReportPdf(data, {
         projectStatus: v => this.status('project', v), activityStatus: v => this.status('activity', v),
         milestoneStatus: v => this.status('milestone', v), role: r => this.roleName(r), date: d => this.date(d),

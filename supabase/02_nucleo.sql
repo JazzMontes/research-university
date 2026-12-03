@@ -380,12 +380,86 @@ set search_path = research, extensions, pg_temp as $$
   select research.project_color(p) from research.projects p where p.id = pid;
 $$;
 
+-- ------------------------------------------------------------------
+-- Versión 3.21 · Filtros por periodo (año / mes) y convocatoria.
+-- Las fechas se cuentan en hora de Ciudad de México: una propuesta registrada
+-- el 31 de marzo a las 23:30 cuenta en marzo aunque en UTC ya sea abril.
+-- ------------------------------------------------------------------
+-- Convocatoria limpia: sin espacios de más; vacía = sin convocatoria.
+create or replace function research.clean_call(v text)
+returns text language sql immutable as $$
+  select nullif(regexp_replace(btrim(coalesce(v, '')), '\s+', ' ', 'g'), '');
+$$;
+
+-- Convocatoria para guardar: si ya existe una igual (sin importar mayúsculas, acentos o espacios),
+-- se usa la forma que ya estaba, para que no queden «Interna 2026-1» e «interna 2026-1» como dos distintas.
+create or replace function research.canonical_call(v text)
+returns text language plpgsql stable
+set search_path = research, extensions, pg_temp as $$
+declare c text := research.clean_call(v); found text;
+begin
+  if c is null then return null; end if;
+  if length(c) > 120 then perform research.fail(422, 'La convocatoria es demasiado larga (máximo 120 caracteres).'); end if;
+  select research.clean_call(call_name) into found from research.proposals
+    where extensions.unaccent(lower(research.clean_call(call_name))) = extensions.unaccent(lower(c))
+    order by id limit 1;
+  return coalesce(found, c);
+end $$;
+
+-- Lee y valida { year, month, call } de una consulta. Devuelve los valores ya limpios.
+--   year: 2000–2100 · month: 1–12 (solo con año) · call: texto, '__none__' = «Sin convocatoria».
+create or replace function research.period_parse(d jsonb)
+returns jsonb language plpgsql stable
+set search_path = research, extensions, pg_temp as $$
+declare y text := btrim(coalesce(d ->> 'year', '')); m text := btrim(coalesce(d ->> 'month', ''));
+        c text := research.clean_call(d ->> 'call'); yi integer; mi integer;
+begin
+  if y <> '' then
+    if y !~ '^\d{4}$' then perform research.fail(422, 'Año no válido. Escribe el año con cuatro dígitos, por ejemplo 2026.'); end if;
+    yi := y::integer;
+    if yi < 2000 or yi > 2100 then perform research.fail(422, 'Año no válido. Elige un año entre 2000 y 2100.'); end if;
+  end if;
+  if m <> '' then
+    if m !~ '^\d{1,2}$' or m::integer not between 1 and 12 then perform research.fail(422, 'Mes no válido. Elige un mes de enero a diciembre.'); end if;
+    if yi is null then perform research.fail(422, 'Elige primero el año para filtrar por mes.'); end if;
+    mi := m::integer;
+  end if;
+  if length(c) > 120 then perform research.fail(422, 'La convocatoria es demasiado larga (máximo 120 caracteres).'); end if;
+  return jsonb_build_object('year', yi, 'month', mi, 'call', c);
+end $$;
+
+-- ¿La fecha cae en el periodo pedido? (año y/o mes; nulos = sin filtro)
+create or replace function research.in_period(ts timestamptz, f jsonb)
+returns boolean language sql immutable as $$
+  select (f ->> 'year' is null or extract(year from ts at time zone 'America/Mexico_City') = (f ->> 'year')::integer)
+     and (f ->> 'month' is null or extract(month from ts at time zone 'America/Mexico_City') = (f ->> 'month')::integer);
+$$;
+
+-- ¿La convocatoria coincide? Sin mayúsculas, acentos ni espacios de más.
+create or replace function research.call_match(v text, f jsonb)
+returns boolean language sql stable
+set search_path = research, extensions, pg_temp as $$
+  select case when f ->> 'call' is null then true
+              when f ->> 'call' = '__none__' then research.clean_call(v) is null
+              else extensions.unaccent(lower(coalesce(research.clean_call(v), ''))) = extensions.unaccent(lower(f ->> 'call')) end;
+$$;
+
+-- Texto del periodo para mensajes y reportes: «marzo de 2026 · Convocatoria interna 2026-1».
+create or replace function research.period_label(f jsonb)
+returns text language sql immutable as $$
+  select nullif(concat_ws(' · ',
+    case when f ->> 'month' is not null then (array['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'])[(f ->> 'month')::integer] || ' de ' || (f ->> 'year')
+         when f ->> 'year' is not null then 'año ' || (f ->> 'year') end,
+    case when f ->> 'call' = '__none__' then 'sin convocatoria' when f ->> 'call' is not null then 'convocatoria «' || (f ->> 'call') || '»' end), '');
+$$;
+
 create or replace function research.project_json(p research.projects)
 returns jsonb language sql stable
 set search_path = research, extensions, pg_temp as $$
   select to_jsonb(p) || jsonb_build_object(
     'researcher_name', (select name from research.users where id = p.responsible_researcher_id),
     'proposal_title', (select title from research.proposals where id = p.proposal_id),
+    'call_name', (select call_name from research.proposals where id = p.proposal_id),
     'color', research.project_color(p),
     'total_activities', (select count(*) from research.activities a where a.project_id = p.id and a.status <> 'cancelled'),
     'completed_activities', (select count(*) from research.activities a where a.project_id = p.id and a.status = 'completed'),
