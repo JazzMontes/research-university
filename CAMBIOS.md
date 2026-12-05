@@ -1,5 +1,11 @@
 # URPMP · Versión 3 (sin evaluador)
 
+## Versión 3.21.1 · Asistente con modelos Gemini actuales
+**Para actualizar:** vuelve a publicar solo la función **asistente** (la base y `src/` no cambian).
+- Google ya no deja usar los modelos Gemini 2.5 a cuentas nuevas (responden 404). El asistente ahora prueba primero
+  `gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.6-flash` y `gemini-3.1-flash-lite`, y deja los 2.5 al final.
+- Un 404 de un modelo ya no hace que el aviso diga «error» si los demás solo estaban saturados.
+
 ## Versión 3.21 · Buscar por año, mes y convocatoria
 **Para actualizar:** corre `supabase/instalar_todo.sql` y reemplaza `src/` (la función **asistente** no cambia).
 - **Propuestas y Proyectos** tienen una barra nueva debajo del buscador: **Año · Mes · Convocatoria**.

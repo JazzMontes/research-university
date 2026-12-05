@@ -11,7 +11,7 @@
 // Secretos (Edge Functions → Secrets):
 //   AI_API_KEY   (obligatorio para usar IA)  OpenAI/ChatGPT "sk-…", Gemini "AQ.…" o "AIza…", Groq "gsk_…", OpenRouter "sk-or-…"
 //   AI_PROVIDER  (opcional) openai | gemini | groq | openrouter   (se detecta por la clave)
-//   AI_MODEL     (opcional) p. ej. gpt-5-mini, gpt-4.1-mini, gemini-2.5-flash, llama-3.3-70b-versatile
+//   AI_MODEL     (opcional) p. ej. gemini-3.5-flash-lite, gemini-3.8-flash, gpt-5-mini, llama-3.3-70b-versatile
 //   AI_FALLBACK_KEY   (opcional) segunda clave que se usa si la principal está saturada, p. ej. Groq "gsk_…" (gratis)
 //   AI_FALLBACK_MODEL (opcional) modelo para la clave de respaldo
 //   AI_GENERAL   (opcional) "no" para que responda SOLO con la información de la plataforma.
@@ -37,7 +37,10 @@ type Json = Record<string, any>;
 const PROVIDERS: Record<string, { url: string; models: string[] }> = {
   gemini: {
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    models: ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest"],
+    // Desde 2026 Google solo deja usar los modelos 2.5 a cuentas que ya los usaban antes; a las demás les
+    // responde 404. Por eso primero van los modelos actuales (3.x) y al final los 2.5, por si la cuenta es antigua.
+    models: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite",
+      "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"],
   },
   // Si un modelo no está disponible en tu cuenta se prueba el siguiente. Para fijar uno usa AI_MODEL.
   openai: { url: "https://api.openai.com/v1/chat/completions", models: ["gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini"] },
@@ -291,7 +294,7 @@ async function callGemini(key: string, custom: string, messages: Json[], onDelta
         if (res.status === 400 && withThinking && /think/i.test(detail)) { withThinking = false; continue; } // modelo sin ese ajuste
         if (res.status >= 500 && attempt === 0) { await new Promise((r) => setTimeout(r, 700)); continue; } // saturado: un reintento
         if (res.status >= 500 || res.status === 429) saturated.push(model); // se reintenta en la siguiente vuelta
-        else otherFailure = true;
+        else if (res.status !== 404) otherFailure = true; // 404 = ese modelo no existe para la cuenta: solo se salta
         break; // 400/404 o sigue saturado: siguiente modelo
       }
       // Lectura del stream (Server-Sent Events: líneas "data: {json}").
