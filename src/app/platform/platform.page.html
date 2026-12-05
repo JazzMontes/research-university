@@ -305,7 +305,7 @@
             <span>{{ proposalTotal }} resultados@if (hasPeriod) { · {{ periodLabel }} }</span>
           </form>
           <div class="period-bar" role="group" aria-label="Filtrar por fecha de registro y convocatoria">
-            <span class="period-title"><app-icon name="calendar"></app-icon>{{ section === 'projects' ? 'Creado en' : 'Registrada en' }}</span>
+            <span class="period-title"><app-icon name="calendar"></app-icon>Registrada en</span>
             <label><span>Año</span>
               <select [(ngModel)]="periodYear" (ngModelChange)="setPeriod()" aria-label="Año">
                 <option value="">Todos</option>@for (y of yearOptions; track y) { <option [value]="'' + y">{{ y }}</option> }
@@ -427,7 +427,7 @@
           <div class="chips">@for (f of projectFilters; track f.value) { <button type="button" [class.active]="filter === f.value" (click)="filter = f.value">{{ f.label }}</button> }</div>
           <div class="filters"><span class="search-icon"><app-icon name="search"></app-icon></span><input type="search" aria-label="Buscar proyecto" [(ngModel)]="search" placeholder="Buscar por título, responsable o convocatoria"><span>{{ visibleProjects.length }} resultados@if (hasPeriod) { · {{ periodLabel }} }</span></div>
           <div class="period-bar" role="group" aria-label="Filtrar por fecha de registro y convocatoria">
-            <span class="period-title"><app-icon name="calendar"></app-icon>{{ section === 'projects' ? 'Creado en' : 'Registrada en' }}</span>
+            <span class="period-title"><app-icon name="calendar"></app-icon>Creado en</span>
             <label><span>Año</span>
               <select [(ngModel)]="periodYear" (ngModelChange)="setPeriod()" aria-label="Año">
                 <option value="">Todos</option>@for (y of yearOptions; track y) { <option [value]="'' + y">{{ y }}</option> }
