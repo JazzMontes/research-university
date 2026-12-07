@@ -910,6 +910,50 @@
               } @empty { <tr><td colspan="5" class="empty">No hay usuarios con este filtro.</td></tr> }
             </tbody></table></div></section>
 
+        <!-- ========================= CONVOCATORIAS ========================= -->
+        } @else if (section === 'calls' && !recordId) {
+          <div class="heading"><div><h1>Convocatorias</h1><p>Coordinación las registra; al crear una propuesta eliges una de estas.</p></div>
+            @if (role === 'coordinator') { <button type="button" class="primary" (click)="newCall()"><app-icon name="plus"></app-icon>Nueva convocatoria</button> }</div>
+          <section class="table-panel"><div class="table-scroll scroll-box"><table>
+            <thead><tr><th>Convocatoria</th><th>Fecha límite</th><th>Estado</th><th>Propuestas</th><th>Documentos</th></tr></thead>
+            <tbody>
+              @for (c of calls; track c['id']) {
+                <tr><td><a class="primary-link" [routerLink]="['/app/calls', c['id']]">{{ c['name'] }}</a></td>
+                  <td>{{ c['deadline'] ? date(c['deadline']) : 'Sin fecha límite' }}</td>
+                  <td><span class="badge" [class]="'badge tone-' + status('call', callStatus(c)).tone">{{ status('call', callStatus(c)).label }}</span></td>
+                  <td>{{ c['proposals'] }}</td><td>{{ c['documents'] }}</td></tr>
+              } @empty { <tr><td colspan="5" class="empty">Todavía no hay convocatorias registradas.</td></tr> }
+            </tbody></table></div></section>
+
+        } @else if (section === 'calls') {
+          @if (callItem) {
+            <div class="heading"><div><a class="back-link" routerLink="/app/calls"><app-icon name="back"></app-icon>Convocatorias</a>
+              <h1>{{ callItem['name'] }}</h1><p>{{ callItem['description'] || 'Sin descripción.' }}</p>
+              <p class="muted"><span class="badge" [class]="'badge tone-' + status('call', callStatus(callItem)).tone">{{ status('call', callStatus(callItem)).label }}</span>
+                @if (callItem['deadline']) { · Fecha límite: {{ date(callItem['deadline']) }} } @else { · Sin fecha límite }
+                · {{ callItem['proposals'] }} propuesta(s)</p></div>
+              @if (role === 'coordinator') { <div class="row-actions">
+                <button type="button" class="secondary" (click)="editCall(callItem)"><app-icon name="edit"></app-icon>Editar</button>
+                <button type="button" class="secondary" (click)="toggleCall(callItem)"><app-icon name="flag"></app-icon>{{ callItem['status'] === 'open' ? 'Cerrar' : 'Reabrir' }}</button>
+                <button type="button" class="text-button danger-text" (click)="deleteCall(callItem)"><app-icon name="trash"></app-icon>Eliminar</button>
+              </div> }</div>
+            <section class="panel tab-panel">
+              <div class="heading"><div><h2>Documentos</h2><p class="muted">Bases, formatos y guías de esta convocatoria.</p></div>
+                @if (role === 'coordinator') { <button type="button" class="secondary" (click)="uploadCallDocument(callItem)"><app-icon name="upload"></app-icon>Subir documento</button> }</div>
+              @for (d of callDocuments; track d['id']) {
+                <div class="file-row"><div class="file-main">
+                  <strong>{{ d['title'] }}</strong><small class="block">{{ d['filename'] }}@if (d['version']) { · versión {{ d['version'] }} }</small>
+                  <div class="row-actions"><button type="button" class="text-button" (click)="downloadCallDocument(d)"><app-icon name="download"></app-icon>Descargar</button>
+                    @if (role === 'coordinator') {
+                      <button type="button" class="text-button" (click)="uploadCallDocument(callItem, d)"><app-icon name="upload"></app-icon>Nueva versión</button>
+                      <button type="button" class="text-button danger-text" (click)="deleteCallDocument(d)"><app-icon name="trash"></app-icon>Eliminar</button>
+                    }</div></div></div>
+              } @empty { <p class="muted">Esta convocatoria todavía no tiene documentos.</p> }
+            </section>
+          } @else {
+            <p class="muted">Cargando la convocatoria…</p>
+          }
+
         <!-- ========================= FUENTES ========================= -->
         } @else if (section === 'institutional') {
           <div class="heading"><div><h1>Fuentes institucionales</h1><p>Reglamentos y guías que el asistente puede consultar.</p></div>

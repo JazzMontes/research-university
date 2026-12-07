@@ -119,6 +119,9 @@ export class PlatformPage implements OnInit {
   periodCall = '';
   proposalYears: number[] = [];
   proposalCalls: string[] = [];
+  calls: Row[] = [];
+  callItem: Row | null = null;
+  callDocuments: Row[] = [];
   readonly months = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
   proposal?: Row;
   proposalHistory: Row[] = [];
@@ -375,6 +378,16 @@ export class PlatformPage implements OnInit {
           this.profileAvatar = user?.avatar || '';
           break;
         }
+        case 'calls': {
+          if (this.recordId) {
+            const result = await this.api.request<Row>('calls/detail.php', { call_id: this.recordId });
+            if (fresh()) { this.callItem = result['item']; this.callDocuments = result['documents'] || []; }
+          } else {
+            const result = await this.api.request<Row>('calls/list.php');
+            if (fresh()) this.calls = result['items'] || [];
+          }
+          break;
+        }
         case 'institutional': {
           const result = await this.api.request<Row>('institutional-documents/list.php');
           if (fresh()) this.sources = result['items'];
@@ -607,9 +620,14 @@ export class PlatformPage implements OnInit {
     return this.callList(seen);
   }
   /** Convocatorias ya usadas para sugerir al escribir. Si falla, el formulario se abre igual sin sugerencias. */
-  private async callSuggestions(): Promise<string[]> {
-    try { return (await this.api.request<Row>('catalogs/calls.php', {}))['items'] || []; } catch { return []; }
+  // Convocatorias registradas por Coordinación: las propuestas solo eligen de esta lista.
+  private async callChoices(onlyOpen: boolean, currentId?: unknown): Promise<Option[]> {
+    const result = await this.api.request<Row>('catalogs/calls.php', {});
+    return (result['items'] as Row[])
+      .filter(c => !onlyOpen || c['open'] || String(c['id']) === String(currentId ?? ''))
+      .map(c => ({ value: String(c['id']), label: c['open'] ? String(c['name']) : `${c['name']} (${c['state']})` }));
   }
+  callStatus(call: Row): string { return call['open'] ? 'open' : call['status'] === 'closed' ? 'closed' : 'expired'; }
 
   get visibleProjects(): Row[] {
     const term = this.search.trim().toLocaleLowerCase();
@@ -1075,8 +1093,8 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
-          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'Si la propuesta participa en una convocatoria, elígela de la lista o escríbela. Sirve para filtrar después.' },
+        { key: 'call_id', label: 'Convocatoria', type: 'select', required: true, options: await this.callChoices(true),
+          hint: 'Solo aparecen las convocatorias abiertas. Coordinación las registra; si no ves la tuya, pídela.' },
       ];
       if (this.role === 'student') {
         fields.push({ key: 'responsible_researcher_id', label: 'Investigador(a) responsable', type: 'select', required: true,
@@ -1258,8 +1276,8 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
-          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'Déjala vacía si no participa en ninguna convocatoria.' },
+        { key: 'call_id', label: 'Convocatoria', type: 'select', required: true, options: await this.callChoices(true, p['call_id']),
+          hint: 'Solo las abiertas; la que ya tiene aparece aunque esté cerrada.' },
       ];
       const editing = p['status'] !== 'changes_requested';
       if (this.role === 'student') {
@@ -1273,7 +1291,7 @@ export class PlatformPage implements OnInit {
         title: editing ? 'Editar propuesta' : 'Corregir y reenviar', confirmLabel: editing ? 'Guardar cambios' : 'Guardar y reenviar', fields,
         intro: editing ? 'Todavía nadie la revisa, así que puedes corregirla. Quien la revise verá la versión nueva.'
           : p['returns_to'] === 'pending_coordinator' ? 'Al guardar, regresa a Coordinación.' : 'Al guardar, regresa al investigador(a) responsable.',
-        values: { title: p['title'], description: p['description'], objectives: p['objectives'], call_name: p['call_name'] || '',
+        values: { title: p['title'], description: p['description'], objectives: p['objectives'], call_id: String(p['call_id'] ?? ''),
           responsible_researcher_id: String(p['responsible_researcher_id']) },
         submit: async (values, file) => {
           const body: Row = { proposal_id: p['id'], ...values, ...(await this.fileBody(file)) };
@@ -1328,14 +1346,14 @@ export class PlatformPage implements OnInit {
     void this.withOptions(async () => this.openDialog({
       title: 'Editar datos del proyecto', confirmLabel: 'Guardar', values: {
         title: p['title'], description: p['description'] || '', objectives: p['objectives'] || '',
-        call_name: p['call_name'] || '', end_date: p['end_date'] || '' },
+        call_id: String(p['call_id'] ?? ''), end_date: p['end_date'] || '' },
       intro: `El proyecto inició el ${this.date(p['start_date'])}, día en que se aprobó la propuesta. El término real se marca solo cuando el proyecto se completa.`,
       fields: [
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_name', label: 'Convocatoria (opcional)', type: 'text', suggestions: await this.callSuggestions(),
-          placeholder: 'Ej.: Convocatoria interna 2026-1', hint: 'La misma de la propuesta; se puede corregir aquí.' },
+        { key: 'call_id', label: 'Convocatoria', type: 'select', options: await this.callChoices(false),
+          hint: 'Es la de la propuesta de origen; se puede corregir aquí.' },
         { key: 'end_date', label: 'Término estimado (opcional)', type: 'date', min: String(p['start_date'] || '').slice(0, 10) || undefined,
           hint: 'Una fecha aproximada para planear; se puede cambiar después.' },
       ],
@@ -2018,6 +2036,100 @@ export class PlatformPage implements OnInit {
     const params: Record<string, number> = { document_id: documentId };
     if (version) params['version'] = version;
     try { await this.backend.download(module, params); }
+    catch (error) { this.say(this.message(error, 'No se pudo descargar el archivo.'), 'error'); }
+  }
+
+  // =====================================================================
+  // Convocatorias: Coordinación las registra; las propuestas las eligen de la lista
+  // =====================================================================
+  private callFields(): DialogField[] {
+    return [
+      { key: 'name', label: 'Nombre', type: 'text', required: true, placeholder: 'Ej.: Convocatoria interna 2026-2' },
+      { key: 'description', label: 'Descripción', type: 'textarea', hint: 'Objetivo, requisitos o fechas importantes para quien participe.' },
+      { key: 'deadline', label: 'Fecha límite (opcional)', type: 'date',
+        hint: 'Después de esta fecha ya no se registran propuestas en la convocatoria.' },
+    ];
+  }
+
+  newCall(): void {
+    this.openDialog({
+      title: 'Nueva convocatoria', confirmLabel: 'Crear convocatoria', values: { name: '', description: '', deadline: '' },
+      fields: this.callFields(),
+      intro: 'Las propuestas eligen su convocatoria de esta lista, así que el nombre queda igual para todos.',
+      submit: async values => {
+        await this.post('calls/create.php', { name: values['name'], description: values['description'], deadline: values['deadline'] });
+        return 'Convocatoria creada.';
+      },
+    });
+  }
+
+  editCall(call: Row): void {
+    this.openDialog({
+      title: 'Editar convocatoria', confirmLabel: 'Guardar', fields: this.callFields(),
+      values: { name: call['name'], description: call['description'] || '', deadline: call['deadline'] || '' },
+      submit: async values => {
+        await this.post('calls/update.php', { call_id: call['id'], name: values['name'], description: values['description'], deadline: values['deadline'] });
+        return 'Convocatoria actualizada.';
+      },
+    });
+  }
+
+  toggleCall(call: Row): void {
+    const open = call['status'] === 'open';
+    this.openDialog({
+      title: open ? 'Cerrar convocatoria' : 'Reabrir convocatoria', confirmLabel: open ? 'Sí, cerrar' : 'Reabrir', values: {}, fields: [],
+      intro: open ? `Las propuestas que ya tiene se conservan, pero ya no se podrán registrar nuevas en «${call['name']}».`
+        : `Se podrán registrar propuestas en «${call['name']}» otra vez. Si la fecha límite ya pasó, seguirá vencida: cámbiala antes.`,
+      submit: async () => {
+        await this.post('calls/status.php', { call_id: call['id'], open: !open });
+        return open ? 'Convocatoria cerrada.' : 'Convocatoria reabierta.';
+      },
+    });
+  }
+
+  deleteCall(call: Row): void {
+    const n = Number(call['proposals'] || 0);
+    this.openDialog({
+      title: 'Eliminar convocatoria', confirmLabel: 'Sí, eliminar', danger: true, values: {}, fields: [],
+      warning: `«${call['name']}» y sus documentos se eliminarán.`,
+      notes: [{ icon: 'alert', text: n ? `Sus ${n} propuesta(s) quedarán sin convocatoria; cada una podrá elegir otra.` : 'Ninguna propuesta usa esta convocatoria.', tone: n ? 'warn' : 'ok' }],
+      submit: async () => {
+        await this.post('calls/delete.php', { call_id: call['id'] });
+        void this.router.navigate(['/app/calls']);
+        return 'Convocatoria eliminada.';
+      },
+    });
+  }
+
+  uploadCallDocument(call: Row, existing?: Row): void {
+    const fields: DialogField[] = [{ key: 'file', label: existing ? 'Archivo' : 'Archivos', type: 'file', required: true, multiple: !existing,
+      titleKey: existing ? undefined : 'title', hint: 'PDF, Word, Excel, PowerPoint, imagen o texto. Máximo 5 MB cada uno.' }];
+    if (!existing) fields.push({ key: 'title', label: 'Título', type: 'text', required: true, placeholder: 'Se llena con el nombre del archivo; puedes cambiarlo' });
+    this.openDialog({
+      title: existing ? `Nueva versión de «${existing['title']}»` : 'Subir documento de la convocatoria', confirmLabel: 'Subir', values: {}, fields,
+      intro: existing ? 'Las versiones anteriores se conservan y se pueden descargar.' : undefined,
+      submit: async (_values, _file, files = []) => {
+        const n = await this.uploadEach(files, (p, fileBody) => existing
+          ? this.post('calls/document-update.php', { document_id: existing['id'], ...fileBody })
+          : this.post('calls/document-upload.php', { call_id: call['id'], title: p.title, ...fileBody }));
+        return existing ? 'Nueva versión guardada.' : n === 1 ? 'Archivo subido.' : `${n} archivos subidos.`;
+      },
+    });
+  }
+
+  deleteCallDocument(doc: Row): void {
+    this.openDialog({
+      title: 'Eliminar documento', confirmLabel: 'Sí, eliminar', danger: true, values: {}, fields: [],
+      warning: `«${doc['title']}» y todas sus versiones dejarán de estar disponibles para la convocatoria.`,
+      submit: async () => {
+        await this.post('calls/document-delete.php', { document_id: doc['id'] });
+        return 'Archivo eliminado.';
+      },
+    });
+  }
+
+  async downloadCallDocument(doc: Row): Promise<void> {
+    try { await this.backend.download('calls', { document_id: doc['id'] }); }
     catch (error) { this.say(this.message(error, 'No se pudo descargar el archivo.'), 'error'); }
   }
 

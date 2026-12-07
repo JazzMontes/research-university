@@ -15,6 +15,7 @@ export const SECTIONS: Section[] = [
   { key: 'dashboard', title: 'Inicio', roles: ALL, menu: true, icon: 'home' },
   { key: 'proposals', title: 'Propuestas', roles: ALL, menu: true, icon: 'proposal' },
   { key: 'projects', title: 'Proyectos', roles: ALL, menu: true, icon: 'folder' },
+  { key: 'calls', title: 'Convocatorias', roles: ALL, menu: true, icon: 'flag' },
   { key: 'calendar', title: 'Calendario', roles: ALL, menu: true, icon: 'calendar' },
   { key: 'activities', title: 'Actividad', roles: ALL, menu: false, icon: 'tasks' },
   { key: 'users', title: 'Usuarios', roles: ['coordinator'], menu: true, icon: 'users' },
@@ -36,7 +37,7 @@ export function sectionAllowed(key: string, role: Role): boolean {
  */
 export type Tone = 'progress' | 'changes' | 'done' | 'cancelled' | 'neutral';
 export interface StatusInfo { label: string; tone: Tone; }
-export type StatusKind = 'project' | 'proposal' | 'activity' | 'milestone' | 'user';
+export type StatusKind = 'project' | 'proposal' | 'activity' | 'milestone' | 'user' | 'call';
 
 const STATUS: Record<StatusKind, Record<string, StatusInfo>> = {
   project: {
@@ -64,6 +65,11 @@ const STATUS: Record<StatusKind, Record<string, StatusInfo>> = {
   milestone: {
     pending: { label: 'Pendiente', tone: 'progress' },
     achieved: { label: 'Alcanzado', tone: 'done' },
+  },
+  call: {
+    open: { label: 'Abierta', tone: 'done' },
+    closed: { label: 'Cerrada', tone: 'neutral' },
+    expired: { label: 'Vencida', tone: 'cancelled' },
   },
   user: {
     active: { label: 'Activo', tone: 'done' },
