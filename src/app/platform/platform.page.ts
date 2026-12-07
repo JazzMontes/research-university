@@ -623,9 +623,9 @@ export class PlatformPage implements OnInit {
   // Convocatorias registradas por Coordinación: las propuestas solo eligen de esta lista.
   private async callChoices(onlyOpen: boolean, currentId?: unknown): Promise<Option[]> {
     const result = await this.api.request<Row>('catalogs/calls.php', {});
-    return (result['items'] as Row[])
+    return [{ value: 'none', label: 'Sin convocatoria' }, ...(result['items'] as Row[])
       .filter(c => !onlyOpen || c['open'] || String(c['id']) === String(currentId ?? ''))
-      .map(c => ({ value: String(c['id']), label: c['open'] ? String(c['name']) : `${c['name']} (${c['state']})` }));
+      .map(c => ({ value: String(c['id']), label: c['open'] ? String(c['name']) : `${c['name']} (${c['state']})` }))];
   }
   callStatus(call: Row): string { return call['open'] ? 'open' : call['status'] === 'closed' ? 'closed' : 'expired'; }
 
@@ -1093,8 +1093,8 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_id', label: 'Convocatoria', type: 'select', required: true, options: await this.callChoices(true),
-          hint: 'Solo aparecen las convocatorias abiertas. Coordinación las registra; si no ves la tuya, pídela.' },
+        { key: 'call_id', label: 'Convocatoria (opcional)', type: 'select', options: await this.callChoices(true),
+          hint: 'Elige «Sin convocatoria» si la propuesta no participa en ninguna. Solo aparecen las abiertas.' },
       ];
       if (this.role === 'student') {
         fields.push({ key: 'responsible_researcher_id', label: 'Investigador(a) responsable', type: 'select', required: true,
@@ -1106,7 +1106,7 @@ export class PlatformPage implements OnInit {
       }
       fields.push({ key: 'file', label: 'Archivo (opcional)', type: 'file', hint: 'PDF, Word, Excel, PowerPoint, imagen o texto. Máximo 5 MB.' });
       this.openDialog({
-        title: 'Nueva propuesta', confirmLabel: this.role === 'coordinator' ? 'Crear proyecto' : 'Enviar propuesta', fields, values: {},
+        title: 'Nueva propuesta', confirmLabel: this.role === 'coordinator' ? 'Crear proyecto' : 'Enviar propuesta', fields, values: { call_id: 'none' },
         intro: this.role === 'student' ? 'Se enviará al investigador(a) que elijas. Si la aprueba, se convierte en proyecto. Mientras no la revise, puedes editarla.'
           : this.role === 'researcher' ? 'Como investigador(a), tu propuesta pasa directo a Coordinación.'
           : 'Como Coordinación, tu propuesta se aprueba en ese momento y se convierte en proyecto contigo como responsable.',
@@ -1276,7 +1276,7 @@ export class PlatformPage implements OnInit {
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_id', label: 'Convocatoria', type: 'select', required: true, options: await this.callChoices(true, p['call_id']),
+        { key: 'call_id', label: 'Convocatoria (opcional)', type: 'select', options: await this.callChoices(true, p['call_id']),
           hint: 'Solo las abiertas; la que ya tiene aparece aunque esté cerrada.' },
       ];
       const editing = p['status'] !== 'changes_requested';
@@ -1291,7 +1291,7 @@ export class PlatformPage implements OnInit {
         title: editing ? 'Editar propuesta' : 'Corregir y reenviar', confirmLabel: editing ? 'Guardar cambios' : 'Guardar y reenviar', fields,
         intro: editing ? 'Todavía nadie la revisa, así que puedes corregirla. Quien la revise verá la versión nueva.'
           : p['returns_to'] === 'pending_coordinator' ? 'Al guardar, regresa a Coordinación.' : 'Al guardar, regresa al investigador(a) responsable.',
-        values: { title: p['title'], description: p['description'], objectives: p['objectives'], call_id: String(p['call_id'] ?? ''),
+        values: { title: p['title'], description: p['description'], objectives: p['objectives'], call_id: p['call_id'] ? String(p['call_id']) : 'none',
           responsible_researcher_id: String(p['responsible_researcher_id']) },
         submit: async (values, file) => {
           const body: Row = { proposal_id: p['id'], ...values, ...(await this.fileBody(file)) };
@@ -1346,13 +1346,13 @@ export class PlatformPage implements OnInit {
     void this.withOptions(async () => this.openDialog({
       title: 'Editar datos del proyecto', confirmLabel: 'Guardar', values: {
         title: p['title'], description: p['description'] || '', objectives: p['objectives'] || '',
-        call_id: String(p['call_id'] ?? ''), end_date: p['end_date'] || '' },
+        call_id: p['call_id'] ? String(p['call_id']) : 'none', end_date: p['end_date'] || '' },
       intro: `El proyecto inició el ${this.date(p['start_date'])}, día en que se aprobó la propuesta. El término real se marca solo cuando el proyecto se completa.`,
       fields: [
         { key: 'title', label: 'Título', type: 'text', required: true },
         { key: 'description', label: 'Descripción', type: 'textarea', required: true },
         { key: 'objectives', label: 'Objetivos', type: 'textarea', required: true },
-        { key: 'call_id', label: 'Convocatoria', type: 'select', options: await this.callChoices(false),
+        { key: 'call_id', label: 'Convocatoria (opcional)', type: 'select', options: await this.callChoices(false),
           hint: 'Es la de la propuesta de origen; se puede corregir aquí.' },
         { key: 'end_date', label: 'Término estimado (opcional)', type: 'date', min: String(p['start_date'] || '').slice(0, 10) || undefined,
           hint: 'Una fecha aproximada para planear; se puede cambiar después.' },
